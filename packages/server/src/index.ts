@@ -6,6 +6,7 @@ import { createServer, type Server } from "node:http";
 import type { RequestHandler } from "express";
 import { FsStorage } from "./storage/fs-storage.js";
 import { CanvasSession } from "./canvas/session.js";
+import { startFileAgent } from "./canvas/file-agent.js";
 import { createCanvasHttpApp, mountEventSockets } from "./server/http.js";
 import { createStaticWeb } from "./server/web.js";
 import type { ServerConfig } from "./config.js";
@@ -23,7 +24,9 @@ export async function startLocalServer(options: { dataDirectory: string; web: Lo
     const http = createServer();
     let web: WebHost | undefined;
     let stopping: Promise<void> | undefined;
+    let stopAgent: (() => Promise<void>) | undefined;
     const close = () => stopping ??= (async () => {
+        await stopAgent?.();
         const closed = new Promise<void>((resolve) => http.close(() => resolve()));
         try {
             try {
@@ -53,6 +56,9 @@ export async function startLocalServer(options: { dataDirectory: string; web: Lo
             http.listen(options.port, "127.0.0.1", () => { http.off("error", reject); resolve(); });
         });
         config.url = `http://127.0.0.1:${(http.address() as { port: number }).port}`;
+        if (process.env.HAN_AGENT_DIR) {
+            stopAgent = await startFileAgent(process.env.HAN_AGENT_DIR, options.dataDirectory, session, config.url);
+        }
     } catch (error) {
         try { await close(); } finally { throw error; }
     }

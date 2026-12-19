@@ -20,6 +20,13 @@ export class CanvasSession {
     private activeClientId = "";
     private focusSequence = 0;
 
+    fileTarget() {
+        const clientId = this.activeClientId;
+        const projectId = this.states.get(clientId)?.projectId;
+        if (!projectId) throw new Error("请先打开目标画布并连接 Agent");
+        return { clientId, projectId };
+    }
+
     health() {
         return { ok: true, protocolVersion: AGENT_PROTOCOL_VERSION, clients: this.clients.size, hasCanvas: this.states.has(this.activeClientId) };
     }
