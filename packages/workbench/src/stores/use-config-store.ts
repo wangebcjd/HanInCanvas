@@ -140,7 +140,7 @@ export function resolveModelForCapability(config: AiConfig, currentModel: string
         // request. Only a known capability switch may choose another model.
         if (!configuredCapability || configuredCapability === capability) return model;
     }
-    return "";
+    return selectableModelsByCapability(config, capability)[0] ?? "";
 }
 
 export function selectableModelsByCapability(config: AiConfig, capability?: ModelCapability) {

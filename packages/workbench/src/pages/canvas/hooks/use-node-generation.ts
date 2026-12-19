@@ -204,12 +204,12 @@ export function useNodeGeneration(session: CanvasSession, { setDialogNodeId, cap
         }
     }, [projectId, session, applyResult, setGenerationNodes]);
 
-    const completeAudioNodeTask = useCallback(async (nodeId: string, sourceId: string, config: AiConfig, prompt: string, signal: AbortSignal, onAccepted: () => void) => {
+    const completeAudioNodeTask = useCallback(async (nodeId: string, sourceId: string, config: AiConfig, prompt: string, signal: AbortSignal, onAccepted: () => void, audios: ReferenceAudio[]) => {
         const request = generationRequestsRef.current.get(nodeId);
         if (!request || request.controller.signal !== signal || session.getSnapshot().nodes.find((node) => node.id === nodeId)?.type !== CanvasNodeType.Audio) throw new PluginError("PLUGIN_INACTIVE");
         request.mediaTarget = { type: CanvasNodeType.Audio, revision: session.getSnapshot().revision };
         const options = task.options(nodeId, sourceId, signal);
-        const result = await requestAudioGeneration(config, prompt, options);
+        const result = await requestAudioGeneration(config, prompt, options, audios);
         await session.commitMediaResult({ input: result }, signal, (audio) => applyResult(nodeId, "audio", signal, (nodes) =>
             nodes.map((node) => node.id === nodeId && node.type === CanvasNodeType.Audio
                 ? { ...node, metadata: { ...node.metadata, ...audioMetadata(audio), prompt, ...buildAudioGenerationMetadata(config) } } : node), options.taskId),
@@ -556,7 +556,7 @@ export function useNodeGeneration(session: CanvasSession, { setDialogNodeId, cap
                 }
                 if (mode === "audio") {
                     begin(buildAudioGenerationMetadata(generationConfig));
-                    await completeAudioNodeTask(rootId, nodeId, generationConfig, effectivePrompt, controller.signal, () => { resultAccepted = true; });
+                    await completeAudioNodeTask(rootId, nodeId, generationConfig, effectivePrompt, controller.signal, () => { resultAccepted = true; }, generationContext.referenceAudios);
                     return;
                 }
 
@@ -760,7 +760,7 @@ export function useNodeGeneration(session: CanvasSession, { setDialogNodeId, cap
                     return;
                 }
                 if (node.type === CanvasNodeType.Audio) {
-                    await completeAudioNodeTask(node.id, node.id, generationConfig, prompt, controller.signal, () => { resultAccepted = true; });
+                    await completeAudioNodeTask(node.id, node.id, generationConfig, prompt, controller.signal, () => { resultAccepted = true; }, context?.referenceAudios ?? []);
                     return;
                 }
 

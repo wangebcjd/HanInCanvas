@@ -46,7 +46,7 @@ export function buildNodeGenerationContext(nodeId: string, nodes: readonly Reado
     const inputs = buildNodeGenerationInputs(nodeId, nodes, connections, "execute", binding);
     const tokens = parseComposerTokens(prompt);
     if (tokens.some((token) => token.type === "reference")) {
-        return buildComposerGenerationContext(inputs, tokens);
+        return buildComposerGenerationContext(inputs, tokens, nodes.find(node => node.id === nodeId)?.type === CanvasNodeType.Audio);
     }
 
     const resourceInputs = flattenGenerationInputs(inputs);
@@ -69,7 +69,7 @@ export function buildNodeGenerationContext(nodeId: string, nodes: readonly Reado
     };
 }
 
-function buildComposerGenerationContext(inputs: NodeGenerationInput[], tokens: ReturnType<typeof parseComposerTokens>): NodeGenerationContext {
+function buildComposerGenerationContext(inputs: NodeGenerationInput[], tokens: ReturnType<typeof parseComposerTokens>, speech: boolean): NodeGenerationContext {
     const inputByNodeId = new Map(inputs.map((input) => [input.nodeId, input]));
     const selectedInputs: NodeGenerationResourceInput[] = [];
     const labelByNodeId = new Map<string, string>();
@@ -94,6 +94,7 @@ function buildComposerGenerationContext(inputs: NodeGenerationInput[], tokens: R
                     if (resource.type === "text") textBlocks.push(textBlock(label, resource.text || ""));
                     else selectedInputs.push(resource);
                 }
+                if (speech && resource.type === "audio") return "";
                 return resource.type === "text" ? `【${label}】` : label;
             });
             nextPrompt += labels.join("、");
