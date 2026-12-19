@@ -28,8 +28,17 @@ type NodeInfo = { id: string; type: string; metadata: { status?: string; storage
 type Progress = { nodeId: string; status: string; result?: NodeInfo; mediaUrl?: string };
 type Target = ReturnType<CanvasSession["fileTarget"]>;
 
-async function execute(job: Exclude<z.infer<typeof request>, { action: "models" }>, target: Target, session: CanvasSession, url: string,
-    signal: AbortSignal, steps: Progress[], report: () => Promise<void>) {
+type ExecutionContext = {
+    target: Target;
+    session: CanvasSession;
+    url: string;
+    signal: AbortSignal;
+    steps: Progress[];
+    report: () => Promise<void>;
+};
+
+async function execute(job: Exclude<z.infer<typeof request>, { action: "models" }>, context: ExecutionContext) {
+    const { target, session, url, signal, steps, report } = context;
     const { clientId, projectId } = target;
     async function call<T>(name: string, input: object = {}) {
         signal.throwIfAborted();
@@ -171,7 +180,7 @@ export async function startFileAgent(root: string, dataDirectory: string, sessio
         const processJob = async () => {
             try {
                 await report();
-                const result = await execute(job, target, session, signal, steps, report);
+                const result = await execute(job, { target, session, url, signal, steps, report });
                 await save("completed", { result });
             } catch (err) {
                 await save(signal.aborted ? "interrupted" : "failed", { error: String(err) });
