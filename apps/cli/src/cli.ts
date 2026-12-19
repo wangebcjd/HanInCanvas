@@ -39,7 +39,7 @@ export async function runCli(web: LocalWeb, entryUrl: string) {
             });
             if (typeof service === "string") {
                 console.log(`无限画布已在运行，直接使用已有服务\n打开地址：${service}\n数据目录：${dataDirectory}`);
-                if (values.open) await open(service).catch(() => console.error("未能自动打开浏览器，请复制上方地址打开。"));
+                if (values.open) await open(new URL("/canvas", service).href).catch(() => console.error("未能自动打开浏览器，请复制上方地址打开。"));
                 return;
             }
             try {
@@ -60,7 +60,7 @@ export async function runCli(web: LocalWeb, entryUrl: string) {
             }
             console.log(`无限画布\n打开地址：${service.url}\n数据目录：${dataDirectory}\nMCP 地址：${service.url}/mcp`);
             console.log(JSON.stringify({ mcpServers: { "infinite-canvas": mcp } }, null, 2));
-            if (values.open) await open(service.url).catch(() => console.error("未能自动打开浏览器，请复制上方地址打开。"));
+            if (values.open) await open(new URL("/canvas", service.url).href).catch(() => console.error("未能自动打开浏览器，请复制上方地址打开。"));
         } else {
             throw new Error("INVALID_COMMAND");
         }
