@@ -1,27 +1,9 @@
-import { openaiScripts } from "./openai.js";
-import { anthropicScripts } from "./anthropic.js";
-import { geminiScripts } from "./gemini.js";
-import { agnesScripts } from "./agnes.js";
-import { seedanceScripts } from "./seedance.js";
-import { wanScripts } from "./wan.js";
-import { klingScripts } from "./kling.js";
-import { viduScripts } from "./vidu.js";
-import { hailuoScripts } from "./hailuo.js";
-import { xaiScripts } from "./xai.js";
-import { grok2apiScripts } from "./grok2api.js";
 import type { CallScript } from "@infinite-canvas/shared/models";
 
-// 新增内置脚本只需新增一个定义文件，并在此注册；OpenAI 始终优先。
-export const builtinCallScripts: CallScript[] = [
-    ...openaiScripts,
-    ...anthropicScripts,
-    ...geminiScripts,
-    ...agnesScripts,
-    ...seedanceScripts,
-    ...wanScripts,
-    ...klingScripts,
-    ...viduScripts,
-    ...hailuoScripts,
-    ...xaiScripts,
-    ...grok2apiScripts,
-];
+export const builtinCallScripts: CallScript[] = (["video", "audio"] as const).map(capability => ({
+    id: "comfy-" + capability,
+    name: capability === "video" ? "本机 H3" : "本机 Qwen3 TTS",
+    capability,
+    description: "由本地画布服务调用 ComfyUI，执行逻辑位于 packages/server/src/models/comfy.ts",
+    source: 'async function main() { throw new Error("请使用本地画布服务"); }',
+}));

@@ -71,6 +71,7 @@ export type ImageModelRequest = {
 export type TextModelRequest = { call: ModelCall; messages: AiTextMessage[] };
 
 export type AudioModelRequest = {
+    audios?: ModelMediaInput[];
     call: ModelCall;
     prompt: string;
     options: { voice: string; format: string; speed: string; instructions: string };
