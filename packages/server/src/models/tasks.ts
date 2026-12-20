@@ -6,6 +6,7 @@ import type { FsStorage } from "../storage/fs-storage.js";
 import { logger } from "../utils/logger.js";
 import { toModelError } from "@infinite-canvas/model-runtime/execute";
 import { executeModel, type RemoteVideo } from "./execute.js";
+import { watchComfy } from "./comfy.js";
 
 type TaskRecord = { snapshot: ModelTask; fingerprint: string; remote?: RemoteVideo };
 type Worker = { controller: AbortController; started: Promise<void>; done: Promise<void> };
@@ -22,6 +23,12 @@ export class ModelTasks {
     private workers = new Map<string, Worker>();
     private opening = new Map<string, Promise<ModelTask>>();
     private closing = false;
+    private progress = new Map<string, Pick<ModelTask, "progress" | "revision">>();
+
+    private live(task: ModelTask) {
+        const update = this.progress.get(task.taskId);
+        return task.status === "running" && update ? { ...task, ...update } : task;
+    }
     private writeFailures = new Set<string>();
     private observers = new Map<string, Set<() => void>>();
     readonly ready: Promise<void>;
@@ -84,10 +91,13 @@ export class ModelTasks {
             const snapshot = { ...record.snapshot, ...patch, updatedAt: Date.now(), revision: randomUUID() };
             await this.storage.save("task", taskId, { ...record, snapshot }, "models");
             record.snapshot = snapshot;
+            const update = this.progress.get(taskId);
+            if (update) update.revision = snapshot.revision;
             this.wake(taskId);
         };
         const started = request ? Promise.resolve() : save({ status: "running", code: undefined, message: undefined });
         const run = async () => {
+            let stopProgress: (() => void) | undefined;
             let pendingWrite = Promise.resolve();
             let latestText = record.snapshot.text;
             // 只保存提交阶段的请求；后续查询按固定间隔重复，不写入任务记录。
@@ -102,7 +112,15 @@ export class ModelTasks {
             try {
                 await started;
                 if (request) {
-                    const result = await executeModel(this.storage, request, signal, onText, { taskId, onUpstream: (entry) => upstream.push(entry) });
+                    const clientId = randomUUID();
+                    const update = (progress: ModelTask["progress"]) => {
+                        this.progress.set(taskId, { progress, revision: randomUUID() });
+                        this.wake(taskId);
+                    };
+                    update({ stage: "准备提交" });
+                    stopProgress = watchComfy(clientId, update);
+                    const result = await executeModel(this.storage, request, signal, onText, { taskId, clientId, onUpstream: (entry) => upstream.push(entry) });
+                    if (this.progress.get(taskId)?.progress?.stage === "准备提交") update({ stage: "等待执行" });
                     await pendingWrite;
                     if (typeof result === "object" && "upstreamId" in result) {
                         record.remote = result;
@@ -133,6 +151,9 @@ export class ModelTasks {
                     const pauseCode = code === "MODEL_VIDEO_CONNECTION_CHANGED" || code === "MODEL_LOCAL_VIDEO_CONNECTION_UNVERIFIED" ? code : "MODEL_TASK_PAUSED";
                     await save(record.remote && code !== "MODEL_TASK_FAILED" ? { status: "paused", code: pauseCode, message: undefined } : { status: "failed", code, message, ...(request && { upstream }) });
                 }
+            } finally {
+                stopProgress?.();
+                this.progress.delete(taskId);
             }
         };
         const done = run().catch((error) => {
@@ -159,14 +180,14 @@ export class ModelTasks {
             const row = await this.storage.read<TaskRecord>("task", taskId);
             if (!row?.value) throw new ModelExecutionError("MODEL_TASK_MISSING");
             if (this.writeFailures.has(taskId)) throw new ModelExecutionError("MODEL_UNAVAILABLE");
-            const task = row.value.snapshot;
+            const task = this.live(row.value.snapshot);
             if (task.status !== "running" || task.revision !== after) return task;
             await changed;
             signal.throwIfAborted();
             if (this.writeFailures.has(taskId)) throw new ModelExecutionError("MODEL_UNAVAILABLE");
             const latest = await this.storage.read<TaskRecord>("task", taskId);
             if (!latest?.value) throw new ModelExecutionError("MODEL_TASK_MISSING");
-            return latest.value.snapshot;
+            return this.live(latest.value.snapshot);
         } finally {
             observers.delete(wake);
             if (!observers.size) this.observers.delete(taskId);

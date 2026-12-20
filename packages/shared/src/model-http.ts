@@ -130,6 +130,7 @@ export type ModelTask = {
     action: Exclude<LocalModelRequest["action"], "video-query">;
     status: "running" | "completed" | "failed" | "interrupted" | "cancelled" | "paused";
     revision: string;
+    progress?: { stage: string; value?: number; max?: number };
     createdAt: number;
     updatedAt: number;
     model: string;

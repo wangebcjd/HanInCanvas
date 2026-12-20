@@ -61,7 +61,7 @@ function compactNodes(nodes: CanvasNode[], allNodes: CanvasNode[], detail = fals
             id: node.id, type: node.type, title: node.title, position: node.position, width: node.width, height: node.height,
             metadata: {
                 ...(detail && data.errorDetails ? { errorDetails: data.errorDetails } : {}),
-                ...(detail && data.tasks?.length ? { hasPendingTask: true } : {}),
+                ...(detail && Array.isArray(data.tasks) && data.tasks.length ? { hasPendingTask: true } : {}),
                 ...Object.fromEntries(keys.filter((key) => data[key] !== undefined).map((key) => [key, data[key]])),
                 ...(content === undefined ? {} : { content: truncated ? `${content.slice(0, 120)}...` : content, ...(truncated ? { contentTruncated: true } : {}) }),
                 ...(detail && (data.composerContent !== undefined || data.prompt !== undefined) ? { prompt: data.composerContent ?? data.prompt } : {}),

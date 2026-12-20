@@ -1,4 +1,5 @@
 import { createParser } from "eventsource-parser";
+import { showTaskProgress } from "@workbench/stores/canvas/use-task-progress";
 import { assertModelTaskTarget, modelAssetUrl, modelErrorMessages, ModelExecutionError, type LocalModelRequest, type ModelAsset, type ModelErrorCode, type ModelMediaInput, type ModelSource, type ModelStreamEvent, type ModelTask } from "@infinite-canvas/shared/model-http";
 import type { ModelCall, ModelTextEvent } from "@infinite-canvas/shared/model-execution";
 import { storage } from "@workbench/services/storage/runtime";
@@ -192,20 +193,25 @@ const tasks: NonNullable<ModelAdapter["tasks"]> = {
             await taskRequest(`/api/models/task/${encodeURIComponent(taskId)}/resume`, { method: "POST", signal });
             snapshot = await tasks.read(taskId, signal);
         }
-        let previousText: string | undefined;
-        for (;;) {
-            signal?.throwIfAborted();
-            assertModelTaskTarget(snapshot, taskId, target);
-            if (snapshot.text !== undefined && snapshot.text !== previousText) {
-                previousText = snapshot.text;
-                onText?.(snapshot.text, snapshot);
+        try {
+            let previousText: string | undefined;
+            for (;;) {
+                signal?.throwIfAborted();
+                assertModelTaskTarget(snapshot, taskId, target);
+                showTaskProgress(snapshot);
+                if (snapshot.text !== undefined && snapshot.text !== previousText) {
+                    previousText = snapshot.text;
+                    onText?.(snapshot.text, snapshot);
+                }
+                if (snapshot.status === "completed") return snapshot;
+                if (snapshot.status !== "running") {
+                    if (snapshot.status === "failed" || snapshot.status === "interrupted" || snapshot.status === "cancelled") onTerminalFailure?.(snapshot);
+                    throw new ModelExecutionError(snapshot.code!, snapshot.message);
+                }
+                snapshot = await waitForChange(snapshot, signal);
             }
-            if (snapshot.status === "completed") return snapshot;
-            if (snapshot.status !== "running") {
-                if (snapshot.status === "failed" || snapshot.status === "interrupted" || snapshot.status === "cancelled") onTerminalFailure?.(snapshot);
-                throw new ModelExecutionError(snapshot.code!, snapshot.message);
-            }
-            snapshot = await waitForChange(snapshot, signal);
+        } finally {
+            showTaskProgress({ ...snapshot, progress: undefined });
         }
     },
     async cancel(taskId, target, signal) {

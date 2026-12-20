@@ -1,4 +1,6 @@
 import { randomUUID } from "node:crypto";
+import { WebSocket } from "ws";
+import type { ModelTask } from "@infinite-canvas/shared/model-http";
 import { existsSync } from "node:fs";
 import { join } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
@@ -104,7 +106,38 @@ export async function graphFor(request: LocalModelRequest, upload: (source: Mode
     return g;
 }
 
-export async function submit(request: LocalModelRequest, read: (source: ModelSource) => Promise<Blob>, signal: AbortSignal) {
+const stages: Record<string, string> = {
+    "1": "加载声音模型", "2": "合成语音", "3": "保存音频", "4": "读取参考音频",
+    "127": "加载视频模型", "136": "准备参考素材", "125": "采样", "121": "解码音频",
+    "122": "解码画面", "152": "合成视频", "92": "保存视频",
+};
+
+// 每次提交使用独立的 ComfyUI 客户端，进度断开不影响历史查询和结果保存。
+export function watchComfy(clientId: string, onChange: (progress: NonNullable<ModelTask["progress"]>) => void) {
+    const socket = new WebSocket(base.replace("http:", "ws:") + "/ws?clientId=" + clientId);
+    socket.on("error", () => {});
+    socket.on("close", () => onChange({ stage: "等待任务结果" }));
+    socket.on("message", (raw, binary) => {
+        if (binary) return;
+        try {
+            const { type, data } = JSON.parse(raw.toString());
+            if (data?.prompt_id !== clientId) return;
+            if (type === "execution_start") onChange({ stage: "开始执行" });
+            if (type === "execution_success") onChange({ stage: "读取成品" });
+            if (type === "executing" && data.node != null) onChange({ stage: stages[data.node] ?? "执行工作流" });
+            if (type === "progress" && Number.isFinite(data.value) && Number.isFinite(data.max) && data.max > 0) {
+                onChange({ stage: stages[data.node] ?? "当前步骤", value: data.value, max: data.max });
+            }
+        } catch { /* 忽略不支持的扩展消息 */ }
+    });
+    return () => {
+        socket.removeAllListeners("close");
+        socket.removeAllListeners("message");
+        socket.terminate();
+    };
+}
+
+export async function submit(request: LocalModelRequest, read: (source: ModelSource) => Promise<Blob>, signal: AbortSignal, clientId?: string) {
     const prompt = await graphFor(request, async source => {
         const blob = await read(source);
         const ext = extensions[blob.type.split(";")[0]];
@@ -114,7 +147,7 @@ export async function submit(request: LocalModelRequest, read: (source: ModelSou
         const file = await (await api("/upload/image", signal, form)).json();
         return file.name;
     });
-    const result = await (await api("/prompt", signal, JSON.stringify({ prompt }))).json();
+    const result = await (await api("/prompt", signal, JSON.stringify({ prompt, client_id: clientId, prompt_id: clientId }))).json();
     if (!result.prompt_id) fail("ComfyUI 未返回任务编号");
     return String(result.prompt_id);
 }

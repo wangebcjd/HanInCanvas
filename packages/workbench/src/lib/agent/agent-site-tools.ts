@@ -1,4 +1,5 @@
 import { fetchPrompts } from "@workbench/services/api/prompts";
+import { useTaskProgress } from "@workbench/stores/canvas/use-task-progress";
 import { saveMediaAsset } from "@workbench/services/asset-upload";
 import { nanoid } from "nanoid";
 import { useAgentStore } from "@workbench/stores/use-agent-store";
@@ -134,7 +135,10 @@ async function getGenerationStatus(input: SiteToolInput, { canvasSnapshot, signa
             if (!status || (nodeIds.size && !nodeIds.has(node.id))) return;
             const metadata = node.metadata || {};
             if (!nodeIds.size && status !== "running" && status !== "failed" && !metadata.generationType && !metadata.model) return;
-            tasks.push({ id: node.id, source: "canvas", status, kind: node.type, title: node.title, error: status === "failed" ? "生成未完成，请检查生成设置后重试。" : undefined });
+            const binding = metadata.tasks?.[0];
+            tasks.push({ id: node.id, source: "canvas", status, kind: node.type, title: node.title,
+                ...(binding && status === "running" && { progress: useTaskProgress.getState()[binding.taskId] }),
+                error: status === "failed" ? metadata.errorDetails || "生成未完成，请检查生成设置后重试。" : undefined });
         });
     }
 
