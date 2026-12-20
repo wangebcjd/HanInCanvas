@@ -1,0 +1,4 @@
+interface:
+  display_name: "HanCanvas 本地画布"
+  short_description: "用本地文件指令导入素材、编排分镜和管理 ComfyUI 音视频生成任务"
+  default_prompt: "用 $han-canvas 核对当前项目和可用模型，先建草稿，等待我确认生成。"
