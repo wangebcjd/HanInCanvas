@@ -14,10 +14,15 @@ const shot = z.object({
     title: id.optional(), prompt: id, model: id, audioInstructions: id.optional(),
     referenceNodeIds: z.array(id).default([]), seconds: z.string().regex(/^[1-9]\d*(?:\.\d+)?$/).optional(),
     size: id.optional(), vquality: id.optional(), generateAudio: z.enum(["true", "false"]).optional(),
+    videoMode: z.enum(["reference", "frames"]).optional(),
     x: z.number().optional(), y: z.number().optional(),
 }).strict();
 const request = z.discriminatedUnion("action", [
     importRequest,
+    z.object({ action: z.literal("add"), projectId: id, nodeType: z.enum(["text", "image", "audio", "video"]),
+        title: id.optional(), text: z.string().optional(), x: z.number().optional(), y: z.number().optional() }).strict(),
+    z.object({ action: z.literal("delete"), projectId: id, confirm: z.literal(true), nodeIds: z.array(id).min(1) }).strict(),
+    z.object({ action: z.literal("rebuild"), projectId: id, confirm: z.literal(true), nodeId: id }).strict(),
     z.object({ action: z.literal("state"), offset: z.number().int().nonnegative().optional(), projectId: id.optional() }).strict(),
     z.object({ action: z.literal("models"), projectId: id.optional() }).strict(),
     z.object({ action: z.literal("status"), projectId: id, nodeIds: z.array(id).optional() }).strict(),
@@ -27,7 +32,7 @@ const request = z.discriminatedUnion("action", [
     z.object({ action: z.literal("run"), projectId: id, confirm: z.literal(true), nodeIds: z.array(id).min(1) }).strict(),
 ]);
 
-type NodeInfo = { id: string; type: string; metadata: { status?: string; storageKey?: string; model?: string } };
+type NodeInfo = { id: string; type: string; metadata: { status?: string; storageKey?: string; model?: string; errorDetails?: string; hasPendingTask?: boolean } };
 type Progress = { nodeId: string; status: string; result?: NodeInfo; mediaUrl?: string };
 type Target = ReturnType<CanvasSession["fileTarget"]>;
 
@@ -56,6 +61,28 @@ async function execute(job: Exclude<z.infer<typeof request>, { action: "models" 
         if (data.missingIds.length) throw new Error("找不到节点 " + data.missingIds.join(", "));
         return data.nodes;
     };
+    if (job.action === "add") {
+        const { nodeType, title, text, x, y } = job;
+        if (text !== undefined && nodeType !== "text") throw new Error("只有文本节点可填写 text");
+        const result = await call<{ createdNodeIds: string[] }>("canvas_apply_ops", {
+            ops: [{ type: "add_node", nodeType, title, x, y, metadata: nodeType === "text" ? { content: text ?? "", status: "success" } : { status: "idle" } }],
+        });
+        return { nodeId: result.createdNodeIds[0] };
+    }
+    if (job.action === "delete") {
+        if (new Set(job.nodeIds).size !== job.nodeIds.length) throw new Error("节点 ID 重复");
+        await nodes(job.nodeIds);
+        return call("canvas_apply_ops", { ops: [{ type: "delete_node", ids: job.nodeIds, requireInactive: true }] });
+    }
+    if (job.action === "rebuild") {
+        const [old] = await nodes([job.nodeId]);
+        const nodeId = old.type + "-" + randomUUID();
+        const result = await call<{ createdNodeIds?: string[] }>("canvas_apply_ops", {
+            ops: [{ type: "rebuild_failed", id: old.id, newId: nodeId }],
+        });
+        if (!result.createdNodeIds?.includes(nodeId)) throw new Error("未确认重建，请核对画布");
+        return { oldNodeId: old.id, nodeId, status: "draft", previousError: old.metadata.errorDetails };
+    }
     if (job.action === "import") {
         const files = await importMedia(job, context.root, context.storage, call, signal);
         steps.push(...files);
@@ -73,7 +100,9 @@ async function execute(job: Exclude<z.infer<typeof request>, { action: "models" 
     async function run(nodeId: string) {
         const [node] = await nodes([nodeId]);
         if (node.metadata.status !== "idle" || node.metadata.storageKey || node.type !== modeOf(node.metadata.model)) {
-            throw new Error("只能启动尚未生成的本地音视频草稿 " + nodeId);
+            throw new Error(node.metadata.status === "error" && !node.metadata.hasPendingTask
+                ? "失败节点请先用 rebuild 原位重建草稿 " + nodeId
+                : "只能启动尚未生成的本地音视频草稿 " + nodeId);
         }
         const step: Progress = { nodeId, status: "submitting" };
         steps.push(step);
@@ -90,7 +119,7 @@ async function execute(job: Exclude<z.infer<typeof request>, { action: "models" 
             if (result.metadata.status === "loading") continue;
             step.result = result;
             step.status = result.metadata.status ?? "unknown";
-            if (step.status !== "success") throw new Error("生成未完成，已停止后续分镜，请检查节点 " + nodeId);
+            if (step.status !== "success") throw new Error((result.metadata.errorDetails || "生成未完成") + "，已停止后续分镜，节点 " + nodeId);
             if (result.metadata.storageKey) {
                 step.mediaUrl = url + "/api/assets/media/" + encodeURIComponent(result.metadata.storageKey);
             }
@@ -105,13 +134,17 @@ async function execute(job: Exclude<z.infer<typeof request>, { action: "models" 
         return;
     }
     for (const item of job.items) {
-        modeOf(item.model);
+        const mode = modeOf(item.model);
+        if (item.videoMode && (mode !== "video" || item.videoMode !== (item.model.includes("FL2VA") ? "frames" : "reference"))) {
+            throw new Error("REF2VA 使用 reference，FL2VA 使用 frames，音频请省略 videoMode");
+        }
         if (new Set(item.referenceNodeIds).size !== item.referenceNodeIds.length) throw new Error("请勿重复连接同一节点");
         if (item.referenceNodeIds.length) await nodes(item.referenceNodeIds);
     }
     for (const item of job.items) {
         const result = await call<{ createdNodeIds: string[] }>("canvas_create_generation_flow", {
             ...item, mode: modeOf(item.model), autoRun: false,
+            ...(item.model.includes("H3 ") && { videoMode: item.model.includes("FL2VA") ? "frames" : "reference" }),
         });
         const nodeId = result.createdNodeIds[0];
         if (!nodeId) throw new Error("未收到创建回执，请检查画布");
@@ -196,7 +229,7 @@ export async function startFileAgent(root: string, storage: FsStorage, session: 
                 await save(signal.aborted ? "interrupted" : "failed", { error: String(err) });
             }
         };
-        if (["import", "draft", "generate", "run"].includes(job.action)) {
+        if (["add", "delete", "rebuild", "import", "draft", "generate", "run"].includes(job.action)) {
             await save("queued");
             writes = writes.then(processJob).catch(console.error);
         } else {

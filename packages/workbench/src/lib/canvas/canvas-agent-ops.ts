@@ -67,7 +67,28 @@ export function prepareCanvasAgentOps(snapshot: CanvasAgentSnapshot, ops: Canvas
             selectedNodeIds = [documentOp.id];
         } else if (op.type === "connect_nodes") {
             documentOp = { type: "connect_nodes", connection: { id: op.id ?? nanoid(), fromNodeId: op.fromNodeId, toNodeId: op.toNodeId } };
+        } else if (op.type === "rebuild_failed") {
+            const old = graph.nodes.find(node => node.id === op.id);
+            const data = old?.metadata;
+            if (!old || !["video", "audio"].includes(old.type) || data?.status !== "error" || data.storageKey ||
+                data.tasks?.length || data.webVideoTask || data.webVideoSubmissionId || graph.nodes.some(node => node.id === op.newId)) {
+                throw new Error("只能重建已失败、无成品且无待查询任务的音视频节点");
+            }
+            const metadata = { ...data, status: "idle" as const };
+            delete metadata.errorDetails;
+            // 原位替换，保持组、上下游和每条参考连线的顺序。
+            const remap = (id: string) => id === op.id ? op.newId : id;
+            documentOp = { type: "replace_graph", graph: {
+                nodes: graph.nodes.map(node => node === old ? { ...old, id: op.newId, metadata } : node),
+                connections: graph.connections.map(edge => ({ ...edge, fromNodeId: remap(edge.fromNodeId), toNodeId: remap(edge.toNodeId) })),
+            } };
+            selectedNodeIds = [op.newId];
         } else if (op.type === "delete_node") {
+            if (op.requireInactive && op.ids?.some(id => {
+                const node = graph.nodes.find(item => item.id === id);
+                const data = node?.metadata;
+                return !node || data?.status === "loading" || data?.tasks?.length || data?.webVideoTask || data?.webVideoSubmissionId;
+            })) throw new Error("节点不存在、正在生成或有待查询任务，不能删除");
             documentOp = { type: "delete_node", ids: op.ids ?? (op.id ? [op.id] : graph.nodes.filter((node) => node.type === op.nodeType).map((node) => node.id)) };
         } else if (op.type === "delete_connections") {
             documentOp = { type: "delete_connections", ids: op.ids ?? (op.id ? [op.id] : []), all: op.all };

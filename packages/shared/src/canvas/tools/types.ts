@@ -15,7 +15,8 @@ export type CanvasAgentOp =
     | { type: "group_nodes"; ids: string[]; id?: string; title?: string }
     | { type: "ungroup_nodes"; ids: string[] }
     | { type: "set_group_members"; groupId: string; nodeIds: string[] }
-    | { type: "delete_node"; id?: string; ids?: string[]; nodeType?: CanvasNodeTypeId }
+    | { type: "rebuild_failed"; id: string; newId: string }
+    | { type: "delete_node"; id?: string; ids?: string[]; nodeType?: CanvasNodeTypeId; requireInactive?: boolean }
     | { type: "delete_connections"; id?: string; ids?: string[]; all?: boolean }
     | { type: "connect_nodes"; id?: string; fromNodeId: string; toNodeId: string }
     | { type: "set_viewport"; viewport: Viewport }
