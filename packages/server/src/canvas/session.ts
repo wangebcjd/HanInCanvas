@@ -21,7 +21,11 @@ export class CanvasSession {
     private focusSequence = 0;
 
     fileTarget() {
-        const clientId = this.activeClientId;
+        // A focused home page has no project. Only use an unambiguous open canvas.
+        let clientId = this.activeClientId;
+        if (!this.states.has(clientId) && this.states.size === 1) {
+            clientId = [...this.states.keys()][0];
+        }
         const projectId = this.states.get(clientId)?.projectId;
         if (!projectId) throw new Error("请先打开目标画布并连接 Agent");
         return { clientId, projectId };

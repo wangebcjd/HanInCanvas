@@ -6,15 +6,18 @@ import { setTimeout as delay } from "node:timers/promises";
 import { z } from "zod";
 import type { CanvasSession } from "./session.js";
 import { localChannels } from "../models/channels.js";
+import type { FsStorage } from "../storage/fs-storage.js";
+import { importMedia, importRequest } from "./file-import.js";
 
 const id = z.string().trim().min(1);
 const shot = z.object({
     title: id.optional(), prompt: id, model: id, audioInstructions: id.optional(),
-    referenceNodeIds: z.array(id).default([]), seconds: z.string().regex(/^[1-9]\d*$/).optional(),
+    referenceNodeIds: z.array(id).default([]), seconds: z.string().regex(/^[1-9]\d*(?:\.\d+)?$/).optional(),
     size: id.optional(), vquality: id.optional(), generateAudio: z.enum(["true", "false"]).optional(),
     x: z.number().optional(), y: z.number().optional(),
 }).strict();
 const request = z.discriminatedUnion("action", [
+    importRequest,
     z.object({ action: z.literal("state"), offset: z.number().int().nonnegative().optional(), projectId: id.optional() }).strict(),
     z.object({ action: z.literal("models"), projectId: id.optional() }).strict(),
     z.object({ action: z.literal("status"), projectId: id, nodeIds: z.array(id).optional() }).strict(),
@@ -29,6 +32,8 @@ type Progress = { nodeId: string; status: string; result?: NodeInfo; mediaUrl?: 
 type Target = ReturnType<CanvasSession["fileTarget"]>;
 
 type ExecutionContext = {
+    root: string;
+    storage: FsStorage;
     target: Target;
     session: CanvasSession;
     url: string;
@@ -51,6 +56,11 @@ async function execute(job: Exclude<z.infer<typeof request>, { action: "models" 
         if (data.missingIds.length) throw new Error("找不到节点 " + data.missingIds.join(", "));
         return data.nodes;
     };
+    if (job.action === "import") {
+        const files = await importMedia(job, context.root, context.storage, call, signal);
+        steps.push(...files);
+        return { files, nodeIds: files.map(file => file.nodeId) };
+    }
     if (job.action === "state") return call("canvas_get_state", { offset: job.offset });
     if (job.action === "nodes") return nodes(job.ids);
     if (job.action === "status") return call("generation_get_status", { scope: "canvas", nodeIds: job.nodeIds });
@@ -115,11 +125,11 @@ async function execute(job: Exclude<z.infer<typeof request>, { action: "models" 
 }
 
 // Each accepted filename is claimed before any canvas mutation. Never replay a crash.
-export async function startFileAgent(root: string, dataDirectory: string, session: CanvasSession, url: string) {
+export async function startFileAgent(root: string, storage: FsStorage, session: CanvasSession, url: string) {
     const inbox = join(root, "inbox");
     const outbox = join(root, "outbox");
-    const receipts = join(dataDirectory, "private", "file-agent");
-    for (const dir of [inbox, outbox, receipts]) await mkdir(dir, { recursive: true });
+    const receipts = join(storage.directory, "private", "file-agent");
+    for (const dir of [inbox, outbox, receipts, join(root, "media")]) await mkdir(dir, { recursive: true });
     const controller = new AbortController();
     const { signal } = controller;
     let writes = Promise.resolve();
@@ -180,13 +190,13 @@ export async function startFileAgent(root: string, dataDirectory: string, sessio
         const processJob = async () => {
             try {
                 await report();
-                const result = await execute(job, { target, session, url, signal, steps, report });
+                const result = await execute(job, { target, session, url, signal, steps, report, root, storage });
                 await save("completed", { result });
             } catch (err) {
                 await save(signal.aborted ? "interrupted" : "failed", { error: String(err) });
             }
         };
-        if (["draft", "generate", "run"].includes(job.action)) {
+        if (["import", "draft", "generate", "run"].includes(job.action)) {
             await save("queued");
             writes = writes.then(processJob).catch(console.error);
         } else {

@@ -57,7 +57,7 @@ export async function startLocalServer(options: { dataDirectory: string; web: Lo
         });
         config.url = `http://127.0.0.1:${(http.address() as { port: number }).port}`;
         if (process.env.HAN_AGENT_DIR) {
-            stopAgent = await startFileAgent(process.env.HAN_AGENT_DIR, options.dataDirectory, session, config.url);
+            stopAgent = await startFileAgent(process.env.HAN_AGENT_DIR, storage, session, config.url);
         }
     } catch (error) {
         try { await close(); } finally { throw error; }
